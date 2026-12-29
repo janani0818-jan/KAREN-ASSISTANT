@@ -13,68 +13,97 @@ permissions:
 
 jobs:
   monitor:
-    name: Health Monitor and Incident Alert
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure' }}
+    name: Health Monitor and Incident Lifecycle
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
       - name: Evaluate workflow health
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const manual = context.eventName === "workflow_dispatch";
             const run = context.payload.workflow_run;
             const title = "[K.A.R.E.N. ALERT] Core CI failure";
-            const details = manual
-              ? "Manual health check completed. No failed Core CI run was supplied to this execution."
-              : [
-                  "K.A.R.E.N. Core CI has failed.",
-                  "",
-                  "- Workflow: " + run.name,
-                  "- Branch: " + run.head_branch,
-                  "- Commit: " + run.head_sha,
-                  "- Conclusion: " + run.conclusion,
-                  "- Run: " + run.html_url,
-                  "",
-                  "Inspect the workflow logs, identify the root cause, and verify the fix before merging."
-                ].join("\n");
-
-            await core.summary
-              .addHeading("K.A.R.E.N. System Monitor")
-              .addText(details)
-              .write();
 
             if (manual) {
-              core.notice("Manual health report generated. No incident was opened.");
+              await core.summary
+                .addHeading("K.A.R.E.N. System Monitor")
+                .addRaw("Manual health check completed. No workflow run was supplied; no incident state was changed.")
+                .write();
+              core.notice("Manual health report generated.");
               return;
             }
 
-            const { data: openIssues } = await github.rest.issues.listForRepo({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: "open",
-              per_page: 100
-            });
+            if (run.head_branch !== "main") {
+              core.notice("Ignoring non-main push run.");
+              return;
+            }
 
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner, repo, state: "open", per_page: 100
+            });
             const existing = openIssues.find(issue =>
               !issue.pull_request && issue.title === title
             );
 
+            if (run.conclusion === "success") {
+              const summary = [
+                "K.A.R.E.N. Core CI completed successfully on main.",
+                "",
+                "- Commit: " + run.head_sha,
+                "- Run: " + run.html_url,
+                "",
+                "The latest main-branch quality gate passed."
+              ].join("\n");
+
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: existing.number,
+                  body: summary + "\n\nClosing this incident because the latest main-branch quality gate passed."
+                });
+                await github.rest.issues.update({
+                  owner, repo, issue_number: existing.number, state: "closed"
+                });
+                core.notice("Closed resolved incident #" + existing.number + ".");
+              } else {
+                core.notice("Core CI passed; no open incident exists.");
+              }
+
+              await core.summary
+                .addHeading("K.A.R.E.N. System Monitor")
+                .addRaw(summary)
+                .write();
+              return;
+            }
+
+            const details = [
+              "K.A.R.E.N. Core CI has failed on main.",
+              "",
+              "- Workflow: " + run.name,
+              "- Commit: " + run.head_sha,
+              "- Conclusion: " + run.conclusion,
+              "- Run: " + run.html_url,
+              "",
+              "Inspect the workflow logs, identify the root cause, and verify the fix before merging."
+            ].join("\n");
+
             if (existing) {
               await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: existing.number,
-                body: details
+                owner, repo, issue_number: existing.number, body: details
               });
-              core.notice("Updated existing K.A.R.E.N. incident issue #" + existing.number + ".");
+              core.notice("Updated existing incident #" + existing.number + ".");
             } else {
               const created = await github.rest.issues.create({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                title,
-                body: details
+                owner, repo, title, body: details
               });
-              core.notice("Created K.A.R.E.N. incident issue #" + created.data.number + ".");
+              core.notice("Created incident #" + created.data.number + ".");
             }
+
+            await core.summary
+              .addHeading("K.A.R.E.N. System Monitor")
+              .addRaw(details)
+              .write();
