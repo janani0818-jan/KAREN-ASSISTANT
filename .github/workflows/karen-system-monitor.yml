@@ -41,6 +41,11 @@ jobs:
               return;
             }
 
+            if (run.conclusion === "cancelled" || run.conclusion === "skipped") {
+              core.notice("Ignoring cancelled or skipped CI run; no incident was created.");
+              return;
+            }
+
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const { data: openIssues } = await github.rest.issues.listForRepo({
