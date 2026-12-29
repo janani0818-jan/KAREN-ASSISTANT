@@ -27,5 +27,5 @@
 ## ⚡ K.A.R.E.N. — Intelligence Beyond Conversation
 
 <p align="center">
-  <img src="output/github-contribution-grid-snake.svg" alt="Contribution Snake Animation" />
+  <img src="https://raw.githubusercontent.com/janani0818-jan/KAREN-ASSISTANT/output/github-contribution-grid-snake.svg" alt="GitHub Contribution Snake" />
 </p>
