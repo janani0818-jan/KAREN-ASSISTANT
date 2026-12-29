@@ -3,3 +3,5 @@
 This temporary documentation-only file validates the Gemini pull-request review workflow. It does not change application behavior, permissions, dependencies, or runtime configuration.
 
 Expected review behavior: inspect the documentation-only diff, avoid inventing defects, and report if no actionable issue is found.
+
+Retry validation: this update triggers a second PR review after transient Gemini API retry handling was added.
