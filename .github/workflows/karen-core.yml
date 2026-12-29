@@ -22,29 +22,28 @@ jobs:
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.14.0
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.2.15
-
+      # The repository's bun.lock is an npm lockfile (lockfileVersion 2).
+      # Copy it to npm's expected filename so npm ci can enforce the committed lock.
       - name: Install locked dependencies
-        run: bun install --frozen-lockfile
+        run: |
+          cp bun.lock package-lock.json
+          npm ci --no-audit --no-fund
 
       - name: TypeScript validation
-        run: bun run lint
+        run: npm run lint
 
       - name: Automated test suite
         run: node --import tsx --test src/lib/*.test.ts server/integration/*.test.ts server/*.test.ts
 
       - name: Production build
-        run: bun run build
+        run: npm run build
 
       - name: Publish quality summary
         if: always()
@@ -57,6 +56,6 @@ jobs:
             echo
             echo "| Check | Result |"
             echo "|---|---|"
-            echo "| TypeScript, automated tests and production build | ${JOB_STATUS} |"
+            echo "| Dependency install, TypeScript, tests and production build | ${JOB_STATUS} |"
             echo "| Commit | \`${COMMIT_SHA:0:12}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
