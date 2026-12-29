@@ -25,3 +25,7 @@
 ---
 
 ## ⚡ K.A.R.E.N. — Intelligence Beyond Conversation
+
+<p align="center">
+  <img src="output/github-contribution-grid-snake.svg" alt="Contribution Snake Animation" />
+</p>
