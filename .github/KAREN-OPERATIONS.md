@@ -29,6 +29,8 @@ If the secret is absent, the AI workflow records a notice and safely skips model
 
 - CI and CodeQL receive only the permissions declared in their workflow files.
 - The AI assistant reads PR diffs or issue text and posts a review/triage comment. It does not check out or execute PR code.
+- The AI workflow grants `issues: write` for issue triage and `pull-requests: write` for PR conversation comments; it does not receive `contents: write`.
+- Gemini requests use bounded retries for transient rate-limit/capacity/server responses (HTTP 429, 500, 502, 503, 504). Authentication and malformed-request errors are not retried.
 - AI output is advisory. It cannot approve, merge, deploy, edit files, or run shell commands.
 - The system monitor may create/update/close one tracked incident issue for failed/successful pushes to `main`.
 - The existing contribution-snake workflow is not edited by this automation layer.
