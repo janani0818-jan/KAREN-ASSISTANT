@@ -7,16 +7,20 @@ This directory documents the repository automation layer. It does not replace th
 | Workflow | Trigger | Responsibility |
 |---|---|---|
 | `karen-core.yml` | Push/PR to `main`, manual | Install committed dependencies, run TypeScript validation, Node test suite and production build |
-| `karen-security.yml` | Push/PR to `main`, weekly schedule, manual | CodeQL static analysis for JavaScript/TypeScript |
+| `karen-security.yml` | Push/PR to `main`, weekly schedule, manual | Pinned CodeQL v4 static analysis for JavaScript/TypeScript |
 | `karen-ai-assistant.yml` | PR opened/updated; issue opened/edited | Gemini-assisted PR review and issue triage |
 | `karen-system-monitor.yml` | Core CI completion; manual | Open/update a main-branch failure incident and close it after a later successful main-branch run |
 | `snake.yml` | Existing workflow | Preserved unchanged; generates contribution animation |
+
+## Dependency maintenance
+
+Dependabot checks the text-based Bun lockfile and GitHub Actions weekly, grouping updates into bounded pull requests. Bun version-update support does not by itself guarantee complete transitive dependency security-alert coverage; review the repository's dependency graph and security alerts separately.
 
 ## Enable Gemini analysis
 
 1. Open the repository **Settings → Secrets and variables → Actions**.
 2. Add a repository secret named `GEMINI_API_KEY`.
-3. Use a Google AI Studio API key with access to the configured model, `gemini-3.5-flash-lite`.
+3. Use a Google AI Studio API key with access to the configured model, `gemini-3.5-flash-lite`. The workflow calls the Gemini Developer API `generateContent` endpoint.
 4. Open a new issue or create/update a pull request from a branch in this same repository to trigger analysis.
 
 If the secret is absent, the AI workflow records a notice and safely skips model calls. Fork-originated pull requests are intentionally excluded so repository secrets are not exposed to untrusted contributors.
