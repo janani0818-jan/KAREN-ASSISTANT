@@ -1,5 +1,18 @@
 version: 2
 updates:
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+      - automation
+    groups:
+      bun-dependencies:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 5
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -7,4 +20,8 @@ updates:
     labels:
       - dependencies
       - automation
+    groups:
+      github-actions:
+        patterns:
+          - "*"
     open-pull-requests-limit: 5
