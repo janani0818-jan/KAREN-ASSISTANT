@@ -31,6 +31,6 @@ If the secret is absent, the AI workflow records a notice and safely skips model
 
 ## Operational notes
 
-- The committed `bun.lock` is currently npm lockfile format version 2. CI copies it to the npm-standard `package-lock.json` name in the runner workspace and uses `npm ci`; it does not rewrite the repository lockfile.
+- The committed `bun.lock` uses Bun lockfile format version 2. CI pins Bun 1.4.0, which supports this format, and runs `bun install --frozen-lockfile`; it does not rewrite the repository lockfile.
 - A green workflow run is the evidence of execution. Creating a workflow file alone does not mean its checks have passed.
 - CodeQL findings appear in the repository Security tab when GitHub code scanning is available for the repository.
