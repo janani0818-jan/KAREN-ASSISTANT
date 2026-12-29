@@ -1,0 +1,62 @@
+name: K.A.R.E.N. Core CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: karen-core-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: K.A.R.E.N. Quality Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.15
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript validation
+        run: bun run lint
+
+      - name: Automated test suite
+        run: node --import tsx --test src/lib/*.test.ts server/integration/*.test.ts server/*.test.ts
+
+      - name: Production build
+        run: bun run build
+
+      - name: Publish quality summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          {
+            echo "## K.A.R.E.N. Quality Gate"
+            echo
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| TypeScript, automated tests and production build | ${JOB_STATUS} |"
+            echo "| Commit | \`${COMMIT_SHA:0:12}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
