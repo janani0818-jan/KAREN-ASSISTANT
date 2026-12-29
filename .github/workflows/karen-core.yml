@@ -29,21 +29,22 @@ jobs:
         with:
           node-version: 22.14.0
 
-      # The repository's bun.lock is an npm lockfile (lockfileVersion 2).
-      # Copy it to npm's expected filename so npm ci can enforce the committed lock.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.0
+
       - name: Install locked dependencies
-        run: |
-          cp bun.lock package-lock.json
-          npm ci --no-audit --no-fund
+        run: bun install --frozen-lockfile
 
       - name: TypeScript validation
-        run: npm run lint
+        run: bun run lint
 
       - name: Automated test suite
         run: node --import tsx --test src/lib/*.test.ts server/integration/*.test.ts server/*.test.ts
 
       - name: Production build
-        run: npm run build
+        run: bun run build
 
       - name: Publish quality summary
         if: always()
