@@ -1,0 +1,6 @@
+{
+  "name": "KAREN AI",
+  "description": "Voice-enabled personal AI assistant with persistent SQLite memory, daily organiser, safe desktop actions, and Windows ARM64 architecture.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,116 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private KAREN user preferences, active context profile, and spending/request controls.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "activeProfile": { "type": "string", "enum": ["default", "college", "supermarket", "outdoor", "library"] },
+        "dailySpendLimitUsd": { "type": "number" },
+        "dailyRequestLimit": { "type": "integer" },
+        "lowBandwidthMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "activeProfile", "dailySpendLimitUsd", "dailyRequestLimit", "lowBandwidthMode", "createdAt", "updatedAt"]
+    },
+    "KarenCloudMemory": {
+      "title": "KarenCloudMemory",
+      "description": "User-approved long-term memories, saved visual observations, and preference records synchronized across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["preference", "project", "personal", "context", "visual_observation", "college_note", "shopping_note"] },
+        "tags": { "type": "array", "description": "Up to 8 short string tags." },
+        "source": { "type": "string", "enum": ["manual", "approved_proposal", "visual_approved", "voice"] },
+        "includeInContext": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "content", "category", "tags", "source", "includeInContext", "createdAt", "updatedAt"]
+    },
+    "KarenCloudNote": {
+      "title": "KarenCloudNote",
+      "description": "Saved college, shopping, and general notes accessible offline via cache and synchronized across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "content": { "type": "string", "maxLength": 8000 },
+        "category": { "type": "string", "enum": ["general", "college", "shopping", "architecture", "engineering"] },
+        "tags": { "type": "array", "description": "Up to 8 short string tags." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "content", "category", "tags", "createdAt", "updatedAt"]
+    },
+    "KarenCloudConversation": {
+      "title": "KarenCloudConversation",
+      "description": "Synchronized conversation thread metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "messageCount", "createdAt", "updatedAt"]
+    },
+    "KarenCloudMessage": {
+      "title": "KarenCloudMessage",
+      "description": "Individual message inside a synchronized conversation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "conversationId", "role", "content", "createdAt"]
+    },
+    "KarenSyncState": {
+      "title": "KarenSyncState",
+      "description": "Tracks last cloud synchronization checkpoint per authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastSyncedAt": { "type": "string", "format": "date-time" },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "lastSyncedAt", "deviceLabel", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{profileId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user settings, active context profile, and cost control thresholds."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/KarenCloudMemory" },
+      "description": "User-approved long-term memories, visual observations, college/shopping notes, and preferences."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/KarenCloudNote" },
+      "description": "Categorized searchable notes synced between Android phone and Windows laptop."
+    },
+    "/users/{userId}/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/KarenCloudConversation" },
+      "description": "Conversation history metadata synced across devices."
+    },
+    "/users/{userId}/conversations/{convId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/KarenCloudMessage" },
+      "description": "Messages belonging to a user conversation."
+    },
+    "/users/{userId}/sync_state/{stateId}": {
+      "schema": { "$ref": "#/entities/KarenSyncState" },
+      "description": "Last synchronization checkpoint and device label."
+    }
+  }
+}

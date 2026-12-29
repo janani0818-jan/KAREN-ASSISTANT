@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#070b12" />
+  <circle cx="256" cy="256" r="196" fill="#0d1624" />
+  <path d="M92 152V92h60M360 92h60v60M420 360v60h-60M152 420H92v-60" fill="none" stroke="#22d3ee" stroke-width="14" stroke-linecap="square" />
+  <circle cx="256" cy="256" r="134" fill="none" stroke="#22d3ee" stroke-width="16" stroke-dasharray="152 58" transform="rotate(-18 256 256)" />
+  <circle cx="256" cy="256" r="92" fill="none" stroke="#0e7490" stroke-width="8" />
+  <circle cx="256" cy="256" r="54" fill="#22d3ee" />
+  <circle cx="256" cy="256" r="24" fill="#e8f6fc" />
+</svg>

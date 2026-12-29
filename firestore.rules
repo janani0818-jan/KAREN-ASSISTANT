@@ -1,0 +1,223 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable zero-trust primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null
+        && request.auth.uid != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerPath(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidTags(tags) {
+      return tags is list
+        && tags.size() <= 8
+        && (tags.size() == 0 || (tags[0] is string && tags[0].size() <= 40));
+    }
+
+    function isValidProfile(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.activeProfile in ['default', 'college', 'supermarket', 'outdoor', 'library']
+        && data.dailySpendLimitUsd is number && data.dailySpendLimitUsd >= 0 && data.dailySpendLimitUsd <= 500
+        && data.dailyRequestLimit is int && data.dailyRequestLimit >= 1 && data.dailyRequestLimit <= 10000
+        && data.lowBandwidthMode is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemory(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
+        && data.category in ['preference', 'project', 'personal', 'context', 'visual_observation', 'college_note', 'shopping_note']
+        && isValidTags(data.tags)
+        && data.source in ['manual', 'approved_proposal', 'visual_approved', 'voice']
+        && data.includeInContext is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNote(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.content is string && data.content.size() <= 8000
+        && data.category in ['general', 'college', 'shopping', 'architecture', 'engineering']
+        && isValidTags(data.tags)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, userId, convId) {
+      return data.ownerId == userId
+        && data.conversationId == convId
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.conversationId is string && data.conversationId.size() <= 128 && data.conversationId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.role in ['user', 'assistant']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 8000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSyncState(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 80
+        && data.lastSyncedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // User profile & private settings (strictly owner-isolated PII)
+    match /users/{userId}/profile/{profileId} {
+      allow get: if isOwnerPath(userId) && isValidId(profileId);
+      allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwnerPath(userId)
+        && isValidId(profileId)
+        && incoming().keys().hasAll(['ownerId', 'displayName', 'activeProfile', 'dailySpendLimitUsd', 'dailyRequestLimit', 'lowBandwidthMode', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'email', 'activeProfile', 'dailySpendLimitUsd', 'dailyRequestLimit', 'lowBandwidthMode', 'createdAt', 'updatedAt'])
+        && isValidProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerPath(userId)
+        && isValidId(profileId)
+        && isValidProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeProfile', 'dailySpendLimitUsd', 'dailyRequestLimit', 'lowBandwidthMode', 'updatedAt']);
+      allow delete: if isOwnerPath(userId) && isValidId(profileId);
+    }
+
+    // Permanent user-approved memories & saved visual observations
+    match /users/{userId}/memories/{memoryId} {
+      allow get: if isOwnerPath(userId) && isValidId(memoryId);
+      allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwnerPath(userId)
+        && isValidId(memoryId)
+        && incoming().keys().hasAll(['ownerId', 'content', 'category', 'tags', 'source', 'includeInContext', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'content', 'category', 'tags', 'source', 'includeInContext', 'createdAt', 'updatedAt'])
+        && isValidMemory(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerPath(userId)
+        && isValidId(memoryId)
+        && isValidMemory(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'category', 'tags', 'includeInContext', 'updatedAt']);
+      allow delete: if isOwnerPath(userId) && isValidId(memoryId);
+    }
+
+    // Categorized searchable notes (college, shopping, general, engineering)
+    match /users/{userId}/notes/{noteId} {
+      allow get: if isOwnerPath(userId) && isValidId(noteId);
+      allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwnerPath(userId)
+        && isValidId(noteId)
+        && incoming().keys().hasAll(['ownerId', 'title', 'content', 'category', 'tags', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'title', 'content', 'category', 'tags', 'createdAt', 'updatedAt'])
+        && isValidNote(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerPath(userId)
+        && isValidId(noteId)
+        && isValidNote(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'tags', 'updatedAt']);
+      allow delete: if isOwnerPath(userId) && isValidId(noteId);
+    }
+
+    // Synchronized conversation history
+    match /users/{userId}/conversations/{convId} {
+      allow get: if isOwnerPath(userId) && isValidId(convId);
+      allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwnerPath(userId)
+        && isValidId(convId)
+        && incoming().keys().hasAll(['ownerId', 'title', 'messageCount', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'title', 'messageCount', 'createdAt', 'updatedAt'])
+        && isValidConversation(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerPath(userId)
+        && isValidId(convId)
+        && isValidConversation(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'messageCount', 'updatedAt']);
+      allow delete: if isOwnerPath(userId) && isValidId(convId);
+
+      // Messages inside conversation (Master Gate verifies parent ownership)
+      match /messages/{msgId} {
+        allow get: if isOwnerPath(userId) && isValidId(convId) && isValidId(msgId);
+        allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwnerPath(userId)
+          && isValidId(convId)
+          && isValidId(msgId)
+          && incoming().keys().hasAll(['ownerId', 'conversationId', 'role', 'content', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'conversationId', 'role', 'content', 'createdAt'])
+          && isValidMessage(incoming(), userId, convId)
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/users/$(userId)/conversations/$(convId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isOwnerPath(userId) && isValidId(convId) && isValidId(msgId);
+      }
+    }
+
+    // Cloud sync checkpoint state
+    match /users/{userId}/sync_state/{stateId} {
+      allow get: if isOwnerPath(userId) && isValidId(stateId);
+      allow list: if isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwnerPath(userId)
+        && isValidId(stateId)
+        && incoming().keys().hasAll(['ownerId', 'lastSyncedAt', 'deviceLabel', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'lastSyncedAt', 'deviceLabel', 'updatedAt'])
+        && isValidSyncState(incoming(), userId)
+        && incoming().lastSyncedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwnerPath(userId)
+        && isValidId(stateId)
+        && isValidSyncState(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().lastSyncedAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastSyncedAt', 'deviceLabel', 'updatedAt']);
+      allow delete: if isOwnerPath(userId) && isValidId(stateId);
+    }
+  }
+}
