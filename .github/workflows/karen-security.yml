@@ -1,0 +1,49 @@
+name: K.A.R.E.N. Security Sentinel
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+concurrency:
+  group: karen-security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codeql:
+    name: Static Application Security Analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+
+      - name: Analyze source code
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:javascript-typescript"
+
+      - name: Security summary
+        if: always()
+        run: |
+          {
+            echo "## K.A.R.E.N. Security Sentinel"
+            echo
+            echo "CodeQL static analysis was executed for JavaScript and TypeScript."
+            echo "Review findings in the repository Security tab."
+          } >> "$GITHUB_STEP_SUMMARY"
