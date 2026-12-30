@@ -171,5 +171,25 @@ describe('Milestone 3.2D.1 — Context Intelligence Manager', () => {
     assert.ok(env.messages.length <= 6);
     assert.ok(env.messages.some((m) => m.id === 'm2'), 'Should prioritize keyword-relevant earlier turn');
     assert.ok(env.messages.some((m) => m.id === 'm13'), 'Should preserve latest tail turn');
+    assert.match(formatContextGuidance(env), /conversation or archival memory search/);
+  });
+
+  it('respects very small message caps and counts only scoped messages as compacted', () => {
+    const history = [
+      msg('outside', 'other-conv', 'user', 'Not part of this conversation.', '2026-12-29T11:59:00.000Z'),
+      msg('old', 'c6', 'user', 'Older turn.', '2026-12-29T11:57:00.000Z'),
+      msg('new', 'c6', 'assistant', 'Newest turn.', '2026-12-29T11:58:00.000Z'),
+    ];
+
+    const env = buildContextEnvelope({
+      conversationId: 'c6',
+      history,
+      userText: 'Continue.',
+      maxMessages: 1,
+      nowMs: now,
+    });
+
+    assert.deepEqual(env.messages.map((message) => message.id), ['new']);
+    assert.equal(env.droppedMessageCount, 1);
   });
 });
