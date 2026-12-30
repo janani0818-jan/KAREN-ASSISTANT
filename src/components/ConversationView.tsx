@@ -67,6 +67,7 @@ const TOOL_LABELS: Record<string, string> = {
   create_note: 'Saved note',
   propose_memory: 'Proposed memory for approval',
   request_open_approved_action: 'Prepared action confirmation',
+  offline_local_assistant: 'Answered from this device’s offline cache',
 };
 
 export function ConversationView({
