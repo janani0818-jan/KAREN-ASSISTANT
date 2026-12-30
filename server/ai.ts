@@ -29,7 +29,9 @@ import {
   listReminders,
   listTasks,
   TARGET_HARDWARE_PROFILE,
+  searchConversationMessages,
 } from './db.ts';
+import { searchSemanticMemories } from './semanticMemory.ts';
 
 let cachedAudioAi: GoogleGenAI | null = null;
 let cachedAudioKey = '';
@@ -299,6 +301,34 @@ function buildTools(enableSearch: boolean) {
     },
     {
       type: 'function' as const,
+      name: 'search_archival_memory',
+      description:
+        'Search user-approved saved memories by meaning, including memories not currently included in active context. Use when the user asks what KAREN remembers or refers to an older saved preference or project detail.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Short natural-language description of the remembered fact to find.' },
+          limit: { type: 'integer', description: 'Maximum number of matches, from 1 to 5.' },
+        },
+        required: ['query'],
+      },
+    },
+    {
+      type: 'function' as const,
+      name: 'search_conversation_history',
+      description:
+        'Search previous saved conversations for a phrase, project, decision, or detail that may not be present in current context.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'A distinctive phrase or keyword from the past conversation.' },
+          limit: { type: 'integer', description: 'Maximum number of matches, from 1 to 10.' },
+        },
+        required: ['query'],
+      },
+    },
+    {
+      type: 'function' as const,
       name: 'request_open_approved_action',
       description:
         'Request user confirmation to open an approved website or Windows ARM64 desktop app from the allowlist.',
@@ -360,7 +390,7 @@ export interface StreamCallbacks {
   onSearchFallback?: (info: { reason: 'timeout' | 'search_error'; elapsedMs: number }) => void;
 }
 
-function executeToolCall(
+async function executeToolCall(
   name: string,
   args: Record<string, unknown>,
   callbacks: StreamCallbacks,
@@ -369,7 +399,8 @@ function executeToolCall(
     actionProposals: ActionProposal[];
     toolsUsed: string[];
   },
-): Record<string, unknown> {
+  suppressMemoryContext: boolean,
+): Promise<Record<string, unknown>> {
   collector.toolsUsed.push(name);
   callbacks.onTool(name);
 
@@ -473,6 +504,42 @@ function executeToolCall(
     return {
       status: 'awaiting_user_approval',
       message: 'Displayed memory approval card to the user. Wait for explicit approval.',
+    };
+  }
+
+  if (name === 'search_archival_memory') {
+    if (suppressMemoryContext) {
+      return { status: 'blocked', message: 'Memory retrieval is disabled for this turn.' };
+    }
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    if (!query) return { status: 'error', message: 'A search query is required.' };
+    try {
+      const limit = typeof args.limit === 'number' ? Math.floor(args.limit) : 5;
+      const matches = await searchSemanticMemories(query, { limit });
+      return {
+        status: 'ok',
+        matches: matches.map(({ memory, similarity }) => ({
+          category: memory.category,
+          content: memory.content,
+          similarity: Number(similarity.toFixed(3)),
+        })),
+      };
+    } catch (err) {
+      console.warn(`[KAREN Memory] Semantic search failed: ${sanitizeDiagnosticError(err)}`);
+      return { status: 'error', message: 'Semantic memory search is temporarily unavailable.' };
+    }
+  }
+
+  if (name === 'search_conversation_history') {
+    if (suppressMemoryContext) {
+      return { status: 'blocked', message: 'Conversation recall is disabled for this turn.' };
+    }
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    if (query.length < 2) return { status: 'error', message: 'Use at least two characters to search conversations.' };
+    const limit = typeof args.limit === 'number' ? Math.floor(args.limit) : 5;
+    return {
+      status: 'ok',
+      matches: searchConversationMessages(query, limit),
     };
   }
 
@@ -781,15 +848,21 @@ export async function runKarenStreamTurn(
   }>;
 
   if (functionCalls.length > 0 && !callerSignal?.aborted) {
-    const resultSteps = functionCalls.map((call) => {
-      const output = executeToolCall(call.name, call.arguments ?? {}, callbacks, collector);
+    const resultSteps = await Promise.all(functionCalls.map(async (call) => {
+      const output = await executeToolCall(
+        call.name,
+        call.arguments ?? {},
+        callbacks,
+        collector,
+        Boolean(options?.suppressMemoryContext),
+      );
       return {
         type: 'function_result' as const,
         call_id: call.id,
         name: call.name,
         result: JSON.stringify(output),
       };
-    });
+    }));
 
     if (!callerSignal?.aborted) {
       const continuationInput = [...inputSteps, ...completedSteps1, ...resultSteps];

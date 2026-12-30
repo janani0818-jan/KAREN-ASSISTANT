@@ -190,6 +190,14 @@ export function getDb(): DatabaseSync {
       id TEXT PRIMARY KEY,
       deleted_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS memory_embeddings (
+      memory_id TEXT PRIMARY KEY,
+      memory_version INTEGER NOT NULL,
+      embedding_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+    );
   `);
 
   runSafeMigrations(db);
@@ -919,6 +927,74 @@ export function listActiveContextMemories(nowMs: number = Date.now()): MemoryIte
   return listMemories().filter(
     (m) => m.includeInContext && !m.deletedAt && !isMemoryExpired(m, nowMs),
   );
+}
+
+export function getMemoryEmbedding(memoryId: string): { memoryVersion: number; values: number[] } | null {
+  const row = getDb()
+    .prepare('SELECT memory_version, embedding_json FROM memory_embeddings WHERE memory_id = ?')
+    .get(memoryId) as { memory_version: number; embedding_json: string } | undefined;
+  if (!row) return null;
+
+  try {
+    const decrypted = decryptMemoryContent(row.embedding_json);
+    if (!decrypted.ok) return null;
+    const values: unknown = JSON.parse(decrypted.plaintext);
+    if (!Array.isArray(values) || !values.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+      return null;
+    }
+    return { memoryVersion: row.memory_version, values };
+  } catch {
+    return null;
+  }
+}
+
+export function saveMemoryEmbedding(memoryId: string, memoryVersion: number, values: number[]): void {
+  const encrypted = encryptMemoryContent(JSON.stringify(values));
+  getDb()
+    .prepare(
+      `INSERT INTO memory_embeddings (memory_id, memory_version, embedding_json, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(memory_id) DO UPDATE SET
+         memory_version = excluded.memory_version,
+         embedding_json = excluded.embedding_json,
+         updated_at = excluded.updated_at`,
+    )
+    .run(memoryId, memoryVersion, encrypted.stored, nowIso());
+}
+
+export function searchConversationMessages(query: string, limit = 10): Array<{
+  conversationId: string;
+  conversationTitle: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}> {
+  const cleanQuery = query.trim().slice(0, 200);
+  if (!cleanQuery) return [];
+  const rows = getDb()
+    .prepare(
+      `SELECT m.conversation_id, c.title, m.role, m.content, m.created_at
+       FROM messages m
+       JOIN conversations c ON c.id = m.conversation_id
+       WHERE instr(lower(m.content), lower(?)) > 0
+         AND m.role IN ('user', 'assistant')
+       ORDER BY m.created_at DESC
+       LIMIT ?`,
+    )
+    .all(cleanQuery, Math.max(1, Math.min(20, Math.floor(limit)))) as Array<{
+    conversation_id: string;
+    title: string;
+    role: 'user' | 'assistant';
+    content: string;
+    created_at: string;
+  }>;
+  return rows.map((row) => ({
+    conversationId: row.conversation_id,
+    conversationTitle: row.title,
+    role: row.role,
+    content: row.content.slice(0, 600),
+    createdAt: row.created_at,
+  }));
 }
 
 export function getMemoryById(id: string): MemoryItem | null {

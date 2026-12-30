@@ -284,13 +284,18 @@ export function buildContextEnvelope(params: {
     selected = [...orderedEarlier, ...tail];
   }
 
+  if (selected.length > maxMessages) {
+    selected = selected.slice(-Math.max(1, maxMessages));
+    charCount = selected.reduce((acc, message) => acc + message.content.length, 0);
+  }
+
   // Guarantee total char cap never overflows even on oversized tail turns
   while (selected.length > 2 && charCount > maxChars) {
     const removed = selected.shift();
     if (removed) charCount -= removed.content.length;
   }
 
-  const droppedMessageCount = Math.max(0, params.history.length - selected.length);
+  const droppedMessageCount = Math.max(0, scoped.length - selected.length);
 
   return {
     conversationId: params.conversationId,
@@ -314,6 +319,12 @@ export function buildContextEnvelope(params: {
  */
 export function formatContextGuidance(envelope: ConversationContextEnvelope): string {
   const lines: string[] = [];
+
+  if (envelope.contextCompacted) {
+    lines.push(
+      `Context pressure: ${envelope.droppedMessageCount} older conversation message(s) were left out to fit the active context. Use conversation or archival memory search when the user asks about details not present below.`,
+    );
+  }
 
   if (envelope.preferredLanguage === 'ta-IN') {
     lines.push(
