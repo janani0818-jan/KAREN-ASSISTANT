@@ -47,6 +47,7 @@ import {
   findDuplicateMemory,
   getConversation,
   getConversationContextResetAt,
+  getConversationSummary,
   getCounts,
   getDb,
   getMemoryEncryptionStatus,
@@ -63,6 +64,7 @@ import {
   markMemoriesSyncStatus,
   renameConversation,
   resetConversationContext,
+  saveConversationSummary,
   TARGET_HARDWARE_PROFILE,
   toggleApprovedAction,
   updateMemory,
@@ -751,6 +753,11 @@ app.post('/api/chat/stream', async (req: Request, res: Response) => {
       visualContext,
       contextResetAt: getConversationContextResetAt(conv.id),
       privacyLocked: visionController.getHudSnapshot().privacyLocked,
+      conversationSummaryStore: {
+        load: () => getConversationSummary(conv.id),
+        save: (digest, throughCreatedAt) =>
+          saveConversationSummary(conv.id, digest, throughCreatedAt),
+      },
       signal: turnAbortController.signal,
       callbacks: {
         onDelta: (chunk) => {

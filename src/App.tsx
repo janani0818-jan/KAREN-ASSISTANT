@@ -35,6 +35,7 @@ import type { VisualContextSnapshot } from './lib/contextManager';
 import { formatUserFriendlyError, isAbortError } from './lib/errorMessages';
 import { extractSpeakableSentence, isReminderDue } from './lib/karenLogic';
 import { loadOfflineArchive, saveOfflineArchive } from './lib/offlineCache';
+import { generateOfflineAssistantReply, isNetworkUnavailableError } from './lib/offlineAssistant';
 import { parseVoiceCommand32C } from './lib/voiceLogic';
 import type {
   ActionProposal,
@@ -116,6 +117,17 @@ const MOBILE_NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof Layo
   { id: 'memory', label: 'Memory', icon: Brain },
 ];
 
+function createOfflineConversation(): Conversation {
+  const now = new Date().toISOString();
+  return {
+    id: `offline_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    title: 'Offline session',
+    createdAt: now,
+    updatedAt: now,
+    messageCount: 0,
+  };
+}
+
 export default function App() {
   const [section, setSection] = useState<NavSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -132,6 +144,7 @@ export default function App() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [organizerDataLoaded, setOrganizerDataLoaded] = useState(false);
   const [actions, setActions] = useState<ApprovedAction[]>([]);
 
   const [isSending, setIsSending] = useState(false);
@@ -152,6 +165,8 @@ export default function App() {
 
   const abortRef = useRef<AbortController | null>(null);
   const activeConvRef = useRef<string | null>(null);
+  const offlineMessagesRef = useRef(new Map<string, ChatMessage[]>());
+  const offlineConversationsRef = useRef(new Map<string, Conversation>());
   const sectionRef = useRef<NavSection>('dashboard');
   const privacyLockedRef = useRef(false);
 
@@ -244,6 +259,7 @@ export default function App() {
       setReminders(rem);
       setNotes(nts);
       setActions(acts);
+      setOrganizerDataLoaded(true);
       if (hudCfg?.status) {
         setPrivacyLocked(Boolean(hudCfg.status.privacyLocked));
       }
@@ -258,8 +274,11 @@ export default function App() {
       if (cached) {
         setMemories(cached.memories);
         setNotes(cached.notes);
+        setTasks(cached.tasks);
+        setReminders(cached.reminders);
         setConversations(cached.conversations);
-        setLastError('Offline mode: showing saved notes and approved memories from this device.');
+        setOrganizerDataLoaded(true);
+        setLastError('Offline mode: showing cached tasks, reminders, notes, and approved memories from this device.');
       } else {
         setLastError(err instanceof Error ? err.message : 'Unable to load local workspace data.');
       }
@@ -270,12 +289,12 @@ export default function App() {
     refreshAllData();
   }, [refreshAllData]);
 
-  // Persist non-sensitive offline snapshot whenever notes, approved memories, or conversation titles change
+  // Persist a bounded organizer snapshot locally so read-only assistance survives a disconnection.
   useEffect(() => {
-    if (memories.length > 0 || notes.length > 0 || conversations.length > 0) {
-      saveOfflineArchive({ memories, notes, conversations });
+    if (organizerDataLoaded) {
+      saveOfflineArchive({ memories, notes, tasks, reminders, conversations });
     }
-  }, [memories, notes, conversations]);
+  }, [organizerDataLoaded, memories, notes, tasks, reminders, conversations]);
 
   // Live clock + periodic reminder due check + lightweight telemetry refresh
   useEffect(() => {
@@ -389,6 +408,71 @@ export default function App() {
 
       let targetConvId = activeConvRef.current;
       let speakBuffer = '';
+      let receivedDelta = false;
+
+      const finishOfflineTurn = () => {
+        const activeId = activeConvRef.current;
+        let conversation = activeId?.startsWith('offline_')
+          ? offlineConversationsRef.current.get(activeId)
+          : undefined;
+        if (!conversation) {
+          conversation = createOfflineConversation();
+          offlineConversationsRef.current.set(conversation.id, conversation);
+        }
+        const now = new Date().toISOString();
+        const userMessage: ChatMessage = {
+          id: `offline_msg_${Date.now()}_user`,
+          conversationId: conversation.id,
+          role: 'user',
+          content: text,
+          createdAt: now,
+        };
+        const reply = generateOfflineAssistantReply(text, {
+          privacyLocked: privacyLockedRef.current,
+          memories,
+          notes,
+          tasks,
+          reminders,
+        });
+        const assistantMessage: ChatMessage = {
+          id: `offline_msg_${Date.now()}_assistant`,
+          conversationId: conversation.id,
+          role: 'assistant',
+          content: reply,
+          createdAt: new Date().toISOString(),
+          toolsUsed: ['offline_local_assistant'],
+        };
+        const nextMessages = [
+          ...(offlineMessagesRef.current.get(conversation.id) ?? []),
+          userMessage,
+          assistantMessage,
+        ];
+        offlineMessagesRef.current.set(conversation.id, nextMessages);
+        const updatedConversation = {
+          ...conversation,
+          updatedAt: assistantMessage.createdAt,
+          messageCount: nextMessages.length,
+        };
+        offlineConversationsRef.current.set(conversation.id, updatedConversation);
+        activeConvRef.current = conversation.id;
+        setActiveConversationId(conversation.id);
+        setConversations((prev) => [
+          updatedConversation,
+          ...prev.filter((item) => item.id !== conversation.id),
+        ]);
+        setMessages(nextMessages);
+        setStreamingText('');
+        setActiveTools([]);
+        setIsSending(false);
+        setLastError(null);
+        if (settings.autoSpeak) voice.enqueueSpeech(reply);
+        voice.completeSpeechTurn();
+      };
+
+      if (!isOnline) {
+        finishOfflineTurn();
+        return;
+      }
 
       await streamChat(
         {
@@ -407,6 +491,7 @@ export default function App() {
             setMessages((prev) => [...prev, userMessage]);
           },
           onDelta: (chunk) => {
+            receivedDelta = true;
             setStreamingText((prev) => prev + chunk);
             if (settings.autoSpeak) {
               speakBuffer += chunk;
@@ -449,6 +534,10 @@ export default function App() {
             voice.completeSpeechTurn();
           },
           onError: ({ message, assistantMessage }) => {
+            if (!receivedDelta && isNetworkUnavailableError(new Error(message))) {
+              finishOfflineTurn();
+              return;
+            }
             setStreamingText('');
             setActiveTools([]);
             setIsSending(false);
@@ -474,6 +563,10 @@ export default function App() {
         },
         controller.signal,
       ).catch((err) => {
+        if (!receivedDelta && isNetworkUnavailableError(err)) {
+          finishOfflineTurn();
+          return;
+        }
         if (!isAbortError(err)) {
           setLastError(formatUserFriendlyError(err, 'chat'));
         }
@@ -483,7 +576,19 @@ export default function App() {
         setIsSending(false);
       });
     },
-    [isSending, lastVisualContext, refreshOrganiser, refreshStatusAndTelemetry, settings.autoSpeak, voice],
+    [
+      isOnline,
+      isSending,
+      lastVisualContext,
+      memories,
+      notes,
+      refreshOrganiser,
+      refreshStatusAndTelemetry,
+      reminders,
+      settings.autoSpeak,
+      tasks,
+      voice,
+    ],
   );
 
   useEffect(() => {
@@ -500,15 +605,47 @@ export default function App() {
 
   const handleSelectConversation = async (id: string) => {
     setActiveConversationId(id);
+    activeConvRef.current = id;
     setLastError(null);
+    if (id.startsWith('offline_')) {
+      setMessages(offlineMessagesRef.current.get(id) ?? []);
+      return;
+    }
+    if (!isOnline) {
+      setMessages([]);
+      setLastError('Saved conversation messages are not cached offline. Start an Offline session to chat from this device.');
+      return;
+    }
     const msgs = await api.listMessages(id);
     setMessages(msgs);
   };
 
   const handleNewConversation = async () => {
-    const conv = await api.createConversation('New conversation');
+    if (!isOnline) {
+      const conv = createOfflineConversation();
+      offlineConversationsRef.current.set(conv.id, conv);
+      setConversations((prev) => [conv, ...prev]);
+      setActiveConversationId(conv.id);
+      activeConvRef.current = conv.id;
+      setMessages([]);
+      setLastError(null);
+      setContextResetNotice(null);
+      return;
+    }
+    let conv: Conversation;
+    try {
+      conv = await api.createConversation('New conversation');
+    } catch (err) {
+      if (!isNetworkUnavailableError(err)) {
+        setLastError(formatUserFriendlyError(err, 'chat'));
+        return;
+      }
+      conv = createOfflineConversation();
+      offlineConversationsRef.current.set(conv.id, conv);
+    }
     setConversations((prev) => [conv, ...prev]);
     setActiveConversationId(conv.id);
+    activeConvRef.current = conv.id;
     setMessages([]);
     setLastError(null);
     setContextResetNotice(null);
@@ -516,12 +653,41 @@ export default function App() {
 
   const handleResetContext = async () => {
     if (!activeConversationId) return;
+    if (activeConversationId.startsWith('offline_')) {
+      offlineMessagesRef.current.set(activeConversationId, []);
+      setMessages([]);
+      setContextResetNotice('Offline session cleared on this device. It is not synced.');
+      setTimeout(() => setContextResetNotice(null), 4000);
+      return;
+    }
+    if (!isOnline) {
+      setContextResetNotice('Reconnect to reset context for a saved conversation.');
+      setTimeout(() => setContextResetNotice(null), 4000);
+      return;
+    }
     await api.resetConversationContext(activeConversationId);
     setContextResetNotice('Context reset. New messages start fresh while history stays saved.');
     setTimeout(() => setContextResetNotice(null), 4000);
   };
 
   const handleDeleteConversation = async (id: string) => {
+    if (id.startsWith('offline_')) {
+      offlineMessagesRef.current.delete(id);
+      offlineConversationsRef.current.delete(id);
+      const remaining = conversations.filter((c) => c.id !== id);
+      setConversations(remaining);
+      if (activeConversationId === id) {
+        const nextOffline = remaining.find((conversation) => conversation.id.startsWith('offline_'));
+        setActiveConversationId(nextOffline?.id ?? null);
+        activeConvRef.current = nextOffline?.id ?? null;
+        setMessages(nextOffline ? offlineMessagesRef.current.get(nextOffline.id) ?? [] : []);
+      }
+      return;
+    }
+    if (!isOnline) {
+      setLastError('Reconnect before deleting a saved conversation. Nothing was deleted.');
+      return;
+    }
     await api.deleteConversation(id);
     const remaining = conversations.filter((c) => c.id !== id);
     setConversations(remaining);
@@ -1019,7 +1185,7 @@ export default function App() {
             <div className="mx-auto flex max-w-6xl items-center gap-2">
               <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#C5A46D]" />
               <span>
-                Offline mode — cached notes, approved memories, and local camera preview remain available. Cloud AI resumes automatically when reconnected.
+                Offline mode — KAREN can read cached tasks, reminders, notes, and approved memories on this device. Offline chats are temporary and not synced; general AI and live web return when reconnected.
               </span>
             </div>
           </div>

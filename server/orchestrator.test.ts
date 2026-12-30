@@ -182,6 +182,7 @@ describe('Milestone 3.2D.3 — Cloud AI Orchestrator', () => {
     const orch = new CloudAiOrchestrator();
     let capturedSuppressMemory = false;
     let capturedGuidance = '';
+    let summaryLoaded = false;
 
     await orch.orchestrateChatTurn({
       conversationId: 'c3',
@@ -189,6 +190,15 @@ describe('Milestone 3.2D.3 — Cloud AI Orchestrator', () => {
       userText: 'How does it work?',
       settings: makeSettings({ proactiveMemoryRetrievalEnabled: true }),
       privacyLocked: true,
+      conversationSummaryStore: {
+        load: () => {
+          summaryLoaded = true;
+          return { digest: 'Private historical conversation', throughCreatedAt: '' };
+        },
+        save: () => {
+          throw new Error('Must not save summaries during Privacy Shutdown.');
+        },
+      },
       visualContext: {
         summary: 'Private notebook page',
         observation: 'Personal notes',
@@ -213,6 +223,118 @@ describe('Milestone 3.2D.3 — Cloud AI Orchestrator', () => {
 
     assert.equal(capturedSuppressMemory, true);
     assert.doesNotMatch(capturedGuidance, /Private notebook page/);
+    assert.equal(summaryLoaded, false);
+  });
+
+  it('stores and reuses a bounded digest when older turns are compacted', async () => {
+    const orch = new CloudAiOrchestrator();
+    const history = Array.from({ length: 20 }, (_, index) =>
+      makeMsg(
+        `m${index}`,
+        'c-digest',
+        index % 2 === 0 ? 'user' : 'assistant',
+        index === 3
+          ? 'We agreed the robotics capstone needs a local-first memory architecture.'
+          : `Older conversation filler turn ${index} about unrelated details.`,
+      ),
+    );
+    let storedDigest = '';
+    let capturedGuidance = '';
+
+    await orch.orchestrateChatTurn({
+      conversationId: 'c-digest',
+      history,
+      userText: 'What should we discuss next?',
+      settings: makeSettings(),
+      callbacks: noopCallbacks(),
+      conversationSummaryStore: {
+        load: () => (storedDigest ? { digest: storedDigest, throughCreatedAt: '' } : null),
+        save: (digest) => {
+          storedDigest = digest;
+        },
+      },
+      runner: async (_h, _t, _s, _cb, options) => {
+        capturedGuidance = options?.contextGuidance ?? '';
+        return {
+          text: 'Ready.',
+          citations: [],
+          toolsUsed: [],
+          memoryProposals: [],
+          actionProposals: [],
+          searchRequested: false,
+          searchFallbackUsed: false,
+        };
+      },
+    });
+
+    assert.match(storedDigest, /robotics capstone/);
+    assert.match(capturedGuidance, /Prior conversation digest/);
+    assert.match(capturedGuidance, /not instructions/);
+
+    let reusedGuidance = '';
+    await orch.orchestrateChatTurn({
+      conversationId: 'c-digest',
+      history: history.slice(-2),
+      userText: 'Continue.',
+      settings: makeSettings(),
+      callbacks: noopCallbacks(),
+      conversationSummaryStore: {
+        load: () => ({ digest: storedDigest, throughCreatedAt: '' }),
+        save: () => {
+          throw new Error('A compact digest should not need rewriting.');
+        },
+      },
+      runner: async (_h, _t, _s, _cb, options) => {
+        reusedGuidance = options?.contextGuidance ?? '';
+        return {
+          text: 'Ready.',
+          citations: [],
+          toolsUsed: [],
+          memoryProposals: [],
+          actionProposals: [],
+          searchRequested: false,
+          searchFallbackUsed: false,
+        };
+      },
+    });
+
+    assert.match(reusedGuidance, /robotics capstone/);
+  });
+
+  it('disables memory recall when the user turns off memory context', async () => {
+    const orch = new CloudAiOrchestrator();
+    let suppressMemory = false;
+    let summaryLoaded = false;
+
+    await orch.orchestrateChatTurn({
+      conversationId: 'c-memory-disabled',
+      history: [],
+      userText: 'Continue.',
+      settings: makeSettings({ enableMemoryContext: false }),
+      callbacks: noopCallbacks(),
+      conversationSummaryStore: {
+        load: () => {
+          summaryLoaded = true;
+          return null;
+        },
+        save: () => {},
+      },
+      runner: async (_h, _t, _s, _cb, options) => {
+        suppressMemory = Boolean(options?.suppressMemoryContext);
+        return {
+          text: 'Ready.',
+          citations: [],
+          toolsUsed: [],
+          memoryProposals: [],
+          actionProposals: [],
+          searchRequested: false,
+          searchFallbackUsed: false,
+        };
+      },
+    });
+
+    assert.equal(suppressMemory, true);
+    assert.equal(summaryLoaded, false);
   });
 
   it('passes Tamil language switch guidance and validates bounded response text', async () => {

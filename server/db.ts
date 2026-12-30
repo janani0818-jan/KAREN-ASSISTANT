@@ -198,6 +198,14 @@ export function getDb(): DatabaseSync {
       updated_at TEXT NOT NULL,
       FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS conversation_summaries (
+      conversation_id TEXT PRIMARY KEY,
+      digest TEXT NOT NULL,
+      through_created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+    );
   `);
 
   runSafeMigrations(db);
@@ -769,10 +777,43 @@ export function clearAllConversations(): void {
 
 export function resetConversationContext(id: string): string | null {
   const ts = nowIso();
-  const info = getDb()
+  const db = getDb();
+  const info = db
     .prepare('UPDATE conversations SET context_reset_at = ?, updated_at = ? WHERE id = ?')
     .run(ts, ts, id);
+  if (info.changes > 0) {
+    db.prepare('DELETE FROM conversation_summaries WHERE conversation_id = ?').run(id);
+  }
   return info.changes > 0 ? ts : null;
+}
+
+export interface ConversationSummary {
+  digest: string;
+  throughCreatedAt: string;
+}
+
+export function getConversationSummary(conversationId: string): ConversationSummary | null {
+  const row = getDb()
+    .prepare('SELECT digest, through_created_at FROM conversation_summaries WHERE conversation_id = ?')
+    .get(conversationId) as { digest: string; through_created_at: string } | undefined;
+  return row ? { digest: row.digest, throughCreatedAt: row.through_created_at } : null;
+}
+
+export function saveConversationSummary(
+  conversationId: string,
+  digest: string,
+  throughCreatedAt: string,
+): void {
+  getDb()
+    .prepare(
+      `INSERT INTO conversation_summaries (conversation_id, digest, through_created_at, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(conversation_id) DO UPDATE SET
+         digest = excluded.digest,
+         through_created_at = excluded.through_created_at,
+         updated_at = excluded.updated_at`,
+    )
+    .run(conversationId, digest.slice(-2400), throughCreatedAt, nowIso());
 }
 
 export function getConversationContextResetAt(id: string): string | null {
@@ -1645,6 +1686,7 @@ export function exportAllData() {
     conversations: listConversations().map((c) => ({
       ...c,
       messages: listMessages(c.id),
+      summary: getConversationSummary(c.id),
     })),
   };
 }
